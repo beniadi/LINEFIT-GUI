@@ -1,0 +1,26 @@
+# Python / IDE
+.venv/
+__pycache__/
+*.pyc
+.idea/
+
+# GUI and linefit run outputs
+Config/
+Results/
+ergs/
+wrk/
+*.bak
+lft14.inp
+
+# Separate git repository (Sebastien Roche's lft_app)
+lft_app/
+
+# Large data and third-party linefit files (KIT)
+spectra/
+hit/
+examples-win/
+lft149.exe
+lft149_dbg.exe
+
+# Misc
+*.lnk

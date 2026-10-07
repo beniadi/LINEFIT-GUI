@@ -1,0 +1,3 @@
+A Python app kindly provided by Sebastien Roche, Univ of Toronto, for LINEFIT visualization, can be found here:
+
+https://bitbucket.org/rocheseb/lft_app
