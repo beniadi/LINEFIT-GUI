@@ -3,7 +3,7 @@
 
 A front end for the linefit ILS retrieval (lft149.exe and lft14.inp in this
 folder), in the same window family as Alignment_GUI.py: same stylesheet, same
-badge/table/plot conventions, same matplotlib palette.
+badge/table conventions; the plots use the publication style of gui_common.py.
 
     python ILS_Retrieval_GUI.py
     python ILS_Retrieval_GUI.py --selftest     # parse/round-trip every lft14.inp, no screen
@@ -50,7 +50,7 @@ linefit always reads lft14.inp from its working folder.  The first time this
 window writes it, the existing file is kept as lft14.inp.bak; an existing .bak
 is never replaced, so it stays the file from before the window touched it.
 
-Requires numpy, matplotlib and PyQt5.
+Requires numpy, matplotlib (>= 3.6) and PyQt5, and gui_common.py next to this file.
 """
 
 import os, sys, json, glob, shutil, time, subprocess, copy
@@ -68,6 +68,10 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QH
     QFormLayout)
 from PyQt5.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt5.QtGui import QFont, QPixmap, QImage, QColor
+
+from gui_common import (PUB_DPI, PUB_LW, PUB_FIT_LW, PUB_MARKER, PUB_GRID_LW, PUB_LABEL, PUB_LEGEND,
+                        C_DATA, C_FIT, C_RESID, INK_SECONDARY, INK_MUTED,
+                        pub_axes, pub_legend, pub_figure, pub_savefig)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -541,37 +545,10 @@ class LinefitWorker(QThread):
 
 
 # =============================================================================
-# Figures - same palette and ink as Alignment_GUI.py
+# Figures - the publication style of gui_common (Camera_calibration_GUI):
+# tab10 colours, full frame and grid, 7 pt labels / 6 pt ticks and legend,
+# units in square brackets, drawn at 120 dpi at the pixel size of the widget.
 # =============================================================================
-SERIES_COLOURS = ("#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4")
-INK_PRIMARY, INK_SECONDARY, INK_MUTED = "#0b0b0b", "#52514e", "#8a8983"
-GRID_INK, SURFACE = "#e6e6e3", "#ffffff"
-
-
-def style_axes(ax, base_font):
-    ax.set_facecolor(SURFACE)
-    ax.grid(True, which="major", color=GRID_INK, linewidth=0.8, linestyle="-")
-    ax.set_axisbelow(True)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    for side in ("left", "bottom"):
-        ax.spines[side].set_color(GRID_INK); ax.spines[side].set_linewidth(0.8)
-    ax.tick_params(labelsize=base_font, colors=INK_SECONDARY, length=3, width=0.8)
-    ax.xaxis.label.set_color(INK_PRIMARY); ax.yaxis.label.set_color(INK_PRIMARY)
-    ax.xaxis.label.set_fontsize(base_font + 1); ax.yaxis.label.set_fontsize(base_font + 1)
-
-
-def style_legend(ax, base_font, loc="best", title=None):
-    leg = ax.legend(loc=loc, fontsize=base_font - 0.5, title=title, frameon=True, framealpha=1.0,
-                    edgecolor=GRID_INK, facecolor=SURFACE, handlelength=1.8, borderpad=0.6, labelspacing=0.35)
-    for t in leg.get_texts():
-        t.set_color(INK_SECONDARY)
-    if title:
-        leg.get_title().set_color(INK_PRIMARY); leg.get_title().set_fontsize(base_font - 0.5)
-    leg.set_zorder(4)
-    return leg
-
-
 def _ils_window(x, y):
     """Trim the ILS x range to where it carries signal, with a margin."""
     if len(x) < 3:
@@ -584,91 +561,90 @@ def _ils_window(x, y):
     return max(x.min(), -half), min(x.max(), half)
 
 
-def build_ils_figure(res, prev=None, width_in=6.6, height_in=6.0, dpi=100, base_font=9.0):
+def _no_data(ax, text):
+    ax.text(0.5, 0.5, text, transform=ax.transAxes, ha="center", va="center", fontsize=PUB_LABEL, color=INK_MUTED)
+
+
+def build_ils_figure(res, prev=None, px_w=900, px_h=760, dpi=PUB_DPI):
     """ILS (top) and modulation efficiency / phase error along OPD (bottom)."""
-    from matplotlib.figure import Figure
-    fig = Figure(figsize=(width_in, height_in), dpi=dpi, facecolor=SURFACE)
-    ax1 = fig.add_subplot(211); ax2 = fig.add_subplot(212)
-    for ax in (ax1, ax2): style_axes(ax, base_font)
-
-    runs = [(res, "this run", 1.0, "-")]
+    fig = pub_figure(px_w, px_h, dpi)
+    ax1, ax2 = fig.subplots(2, 1)
+    runs = [(res, False)]
     if prev is not None and prev is not res:
-        runs.insert(0, (prev, "previous run", 0.55, "--"))
+        runs.insert(0, (prev, True))
 
-    for r, label, alpha, ls in runs:
-        prev_style = ls == "--"
+    axp = None
+    for r, is_prev in runs:
         if r.get("ils") is not None and r["ils"].size:
             x, y = r["ils"][:, 0], r["ils"][:, 1]
-            ax1.plot(x, y, color=INK_MUTED if prev_style else SERIES_COLOURS[0], linewidth=1.2 if prev_style else 1.8,
-                     linestyle=ls, label=label, zorder=3)
+            ax1.plot(x, y, color=INK_MUTED if is_prev else C_DATA, lw=PUB_FIT_LW if is_prev else PUB_LW,
+                     ls="--" if is_prev else "-", label="Previous run" if is_prev else "This run", zorder=3)
         if r.get("modulat") is not None and r["modulat"].size:
             opd, mod, ph = r["modulat"][:, 0], r["modulat"][:, 1], r["modulat"][:, 2]
-            ax2.plot(opd, mod, color=INK_MUTED if prev_style else SERIES_COLOURS[0], linewidth=1.2 if prev_style else 1.8,
-                     linestyle=ls, marker=None if prev_style else "o", markersize=3.5, markeredgecolor=SURFACE,
-                     markeredgewidth=0.6, label="modulation" + (" (previous)" if prev_style else ""), zorder=3)
-            if not prev_style:
-                axp = ax2.twinx()
-                axp.plot(opd, ph, color=SERIES_COLOURS[1], linewidth=1.8, marker="s", markersize=3.2,
-                         markeredgecolor=SURFACE, markeredgewidth=0.6, label="phase", zorder=3)
-                axp.set_ylabel("phase error (rad)", fontsize=base_font + 1, color=SERIES_COLOURS[1])
-                axp.tick_params(labelsize=base_font, colors=INK_SECONDARY, length=3, width=0.8)
-                for side in ("top", "left", "bottom"):
-                    axp.spines[side].set_visible(False)
-                axp.spines["right"].set_color(GRID_INK)
-                lim = max(0.02, float(np.max(np.abs(ph))) * 1.3)
-                axp.set_ylim(-lim, lim)
-                h1, l1 = ax2.get_legend_handles_labels(); h2, l2 = axp.get_legend_handles_labels()
-                ax2._phase_handles = (h2, l2)
+            if is_prev:
+                ax2.plot(opd, mod, color=INK_MUTED, lw=PUB_FIT_LW, ls="--", label="Modulation (previous)", zorder=3)
+                continue
+            ax2.plot(opd, mod, "-o", color=C_DATA, lw=PUB_LW, ms=PUB_MARKER, label="Modulation", zorder=3)
+            axp = ax2.twinx()
+            axp.plot(opd, ph, "-s", color=C_FIT, lw=PUB_LW, ms=PUB_MARKER, label="Phase", zorder=3)
+            lim = max(0.02, float(np.max(np.abs(ph))) * 1.3)
+            axp.set_ylim(-lim, lim)
+            pub_axes(axp, ylabel="Phase error [rad]", grid=False)
+            axp.yaxis.label.set_color(C_FIT)
 
     if res.get("ils") is not None and res["ils"].size:
         ax1.set_xlim(*_ils_window(res["ils"][:, 0], res["ils"][:, 1]))
-    ax1.axhline(0.0, color=INK_MUTED, linewidth=0.8, zorder=2)
-    ax1.set_xlabel("wavenumber offset (cm⁻¹)"); ax1.set_ylabel("ILS")
+        ax1.axhline(0.0, color=INK_MUTED, lw=PUB_GRID_LW, zorder=2)
+    else:
+        _no_data(ax1, "no ilsre.dat")
+    pub_axes(ax1, "Wavenumber offset [cm⁻¹]", "ILS [a.u.]")
     if len(runs) > 1:
-        style_legend(ax1, base_font, loc="upper right")
-    ax2.set_xlabel("optical path difference (cm)"); ax2.set_ylabel("modulation efficiency")
+        pub_legend(ax1, loc="upper right")
+
+    pub_axes(ax2, "Optical path difference [cm]", "Modulation efficiency [-]")
+    ax2.yaxis.label.set_color(C_DATA)
     if ax2.lines:
         h, l = ax2.get_legend_handles_labels()
-        h2, l2 = getattr(ax2, "_phase_handles", ([], []))
-        leg = ax2.legend(h + h2, l + l2, loc="lower left", fontsize=base_font - 0.5, frameon=True, framealpha=1.0,
-                         edgecolor=GRID_INK, facecolor=SURFACE)
-        for t in leg.get_texts(): t.set_color(INK_SECONDARY)
-        leg.set_zorder(5)
+        if axp is not None:                      # one legend for both y axes, drawn above the phase curve
+            h2, l2 = axp.get_legend_handles_labels()
+            pub_legend(axp, loc="lower left", handles=h + h2, labels=l + l2)
+        else:
+            pub_legend(ax2, loc="lower left")
     else:
-        ax2.text(0.5, 0.5, "no modulat.dat", transform=ax2.transAxes, ha="center", va="center", color=INK_MUTED)
-    fig.tight_layout(pad=0.6)
+        _no_data(ax2, "no modulat.dat")
     return fig
 
 
-def build_fit_figure(res, mw_index=0, width_in=6.6, height_in=6.0, dpi=100, base_font=9.0):
+def build_fit_figure(res, mw_index=0, px_w=900, px_h=760, dpi=PUB_DPI):
     """Measured vs calculated spectrum (top) and the residual (bottom)."""
-    from matplotlib.figure import Figure
-    fig = Figure(figsize=(width_in, height_in), dpi=dpi, facecolor=SURFACE)
-    gs = fig.add_gridspec(3, 1, hspace=0.08)
+    fig = pub_figure(px_w, px_h, dpi)
+    gs = fig.add_gridspec(3, 1)
     ax1 = fig.add_subplot(gs[:2, 0]); ax2 = fig.add_subplot(gs[2, 0], sharex=ax1)
-    for ax in (ax1, ax2): style_axes(ax, base_font)
     sp = res.get("spectra") or []
     if not sp:
-        ax1.text(0.5, 0.5, "no specre*.dat", transform=ax1.transAxes, ha="center", va="center", color=INK_MUTED)
-        fig.tight_layout(pad=0.6); return fig
-    s = sp[min(mw_index, len(sp) - 1)]
-    ax1.plot(s["wn"], s["meas"], color=INK_PRIMARY, linewidth=1.0, label="measured", zorder=3)
-    ax1.plot(s["wn"], s["calc"], color=SERIES_COLOURS[0], linewidth=1.2, alpha=0.9, label="calculated", zorder=4)
-    ax1.set_ylabel("transmittance")
-    style_legend(ax1, base_font, loc="lower left", title="MW %d" % (min(mw_index, len(sp) - 1) + 1))
-    for lab in ax1.get_xticklabels(): lab.set_visible(False)
-    ax2.plot(s["wn"], s["res"], color=SERIES_COLOURS[1], linewidth=0.9, zorder=3)
-    ax2.axhline(0.0, color=INK_MUTED, linewidth=0.8, zorder=2)
-    ax2.set_xlabel("wavenumber (cm⁻¹)"); ax2.set_ylabel("meas − calc")
+        _no_data(ax1, "no specre*.dat")
+        pub_axes(ax1, ylabel="Transmittance [-]"); pub_axes(ax2, "Wavenumber [cm⁻¹]", "Meas. − calc. [-]")
+        return fig
+    i = min(mw_index, len(sp) - 1); s = sp[i]
+    ax1.plot(s["wn"], s["meas"], color=C_DATA, lw=PUB_LW, label="Measured", zorder=3)
+    ax1.plot(s["wn"], s["calc"], color=C_FIT, lw=PUB_FIT_LW, label="Calculated", zorder=4)
+    pub_axes(ax1, ylabel="Transmittance [-]")
+    ax1.tick_params(labelbottom=False)
+    pub_legend(ax1, loc="lower left", title="MW %d" % (i + 1), title_fontsize=PUB_LEGEND)
+    ax2.plot(s["wn"], s["res"], color=C_RESID, lw=PUB_FIT_LW, zorder=3)
+    ax2.axhline(0.0, color=INK_MUTED, lw=PUB_GRID_LW, zorder=2)
+    pub_axes(ax2, "Wavenumber [cm⁻¹]", "Meas. − calc. [-]")
     ax2.annotate("RMS %.4f %%" % s["rms_pct"], xy=(1.0, 1.0), xycoords="axes fraction", xytext=(-4, -4),
-                 textcoords="offset points", ha="right", va="top", fontsize=base_font - 0.5, color=INK_SECONDARY)
+                 textcoords="offset points", ha="right", va="top", fontsize=PUB_LEGEND, color=INK_SECONDARY,
+                 bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="#cccccc", alpha=0.9))
     ax1.set_xlim(s["wn"].min(), s["wn"].max())
-    fig.subplots_adjust(left=0.12, right=0.97, top=0.97, bottom=0.09)
+    ax2.ticklabel_format(useOffset=False, axis="x")
     return fig
 
 
 class FigurePlot(QLabel):
-    """A matplotlib figure rendered to a pixmap, re-rendered on a resize timer (as MtfPlot)."""
+    """A matplotlib figure rendered to a pixmap at the exact size of the widget
+    (and its device pixel ratio), re-rendered on a resize timer."""
 
     def __init__(self, builder, placeholder, *a, **k):
         super().__init__(*a, **k)
@@ -689,25 +665,27 @@ class FigurePlot(QLabel):
             self.setPixmap(QPixmap()); self.setText(self._placeholder); return
         self._render()
 
-    def figure(self, width_in=7.0, height_in=6.0, dpi=300):
+    def figure(self, px_w=900, px_h=760):
+        """The figure for a file, laid out at px_w x px_h at 120 dpi (pub_savefig raises the resolution)."""
         if self._args is None:
             return None
-        return self._builder(*self._args, width_in=width_in, height_in=height_in, dpi=dpi)
+        return self._builder(*self._args, px_w=px_w, px_h=px_h)
 
     def _render(self):
         if self._args is None:
             return
-        w, h = max(260, self.width()), max(200, self.height())
-        dpi = 100.0
+        w, h = max(260, self.width() - 2), max(200, self.height() - 2)
+        ratio = self.devicePixelRatioF()
         try:
             from matplotlib.backends.backend_agg import FigureCanvasAgg
-            fig = self._builder(*self._args, width_in=w / dpi, height_in=h / dpi, dpi=dpi)
+            fig = self._builder(*self._args, px_w=w * ratio, px_h=h * ratio, dpi=PUB_DPI * ratio)
             canvas = FigureCanvasAgg(fig); canvas.draw()
             buf = np.asarray(canvas.buffer_rgba())
         except Exception as e:                       # a plot is never worth a crash
             self.setText("could not draw: %s" % e); return
         img = QImage(buf.tobytes(), buf.shape[1], buf.shape[0], buf.shape[1] * 4, QImage.Format_RGBA8888)
-        self.setText(""); self.setPixmap(QPixmap.fromImage(img))
+        pm = QPixmap.fromImage(img); pm.setDevicePixelRatio(ratio)
+        self.setText(""); self.setPixmap(pm)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -1905,20 +1883,20 @@ class IlsWindow(QMainWindow):
         with open(os.path.join(out, "log.txt"), "w", encoding="utf-8") as f:
             f.write(self.txt_log.toPlainText())
         for plot, fname in ((self.plot_ils, "ILS.png"), (self.plot_fit, "fit.png")):
-            fig = plot.figure(7.0, 6.0, 200)
+            fig = plot.figure()
             if fig is not None:
-                fig.savefig(os.path.join(out, fname), facecolor=SURFACE)
+                pub_savefig(fig, os.path.join(out, fname), dpi=300)
         self.log("results saved: %s" % out)
         self._set_status("Results saved to %s" % out, "#15803d")
 
     def save_plot(self, plot, stem):
-        fig = plot.figure(7.0, 6.0, 300)
+        fig = plot.figure()
         if fig is None:
             return
         p, _ = QFileDialog.getSaveFileName(self, "Save %s plot" % stem, os.path.join(results_dir(), stem + ".png"),
                                            "PNG (*.png);;SVG (*.svg);;PDF (*.pdf)")
         if p:
-            fig.savefig(p, facecolor=SURFACE); self.log("plot saved: %s" % p)
+            pub_savefig(fig, p, dpi=300); self.log("plot saved: %s" % p)
 
     # ---------------------------------------------------------------- help --
     def show_about(self):
